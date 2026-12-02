@@ -95,7 +95,25 @@ the 620 mapping:
 
 For this laptop the live 580 path now sends `FHBBusInfo` and `chipsetIDInfo` 8086:4637 / 103c:8bc2 (FHB revision 2),
 `Chipset` 0, and one MUX row `0x80087330` with statuses `0xFFFF` / `0x56` / `0xFFFF`. The driver logs the result as
-`ga10x: chipset ids (status, chipset, FHB, chipset; MUX rows) ...`. Not yet run on hardware.
+`ga10x: chipset ids (status, chipset, FHB, chipset; MUX rows) ...`.
+
+### Hardware run (2026-12-02, replacement driver on the laptop)
+
+Category: replacement hardware execution (`nvidia_rs.ko` on the real GPU, not stock). Build of 9daec6a installed with
+`./install.sh` (`BUILD_BRIDGES=0`, srcversion `6EDD5B18CE1EA8C715687EE`), GSP booted by the first open from `nvidia-smi`
+run through `tools/rmapi_namespace_launcher.py`. The driver logged
+
+```
+ga10x: chipset ids (status, chipset, FHB, chipset; MUX rows) 0 103c8bc280864637 103c8bc280864637 1
+```
+
+which is the derived value above. GSP-RM 580.178.04 accepted the `GspSystemInfo` with these fields: "GSP-RM up" 0x408 ms
+after booter-load, the static info (FB length, heap, BAR1 root, internal handles, `engineCaps[0]`), the BAR1 check and
+the GR0/CE2/CE3 runlists matched the previous build's GSP boot earlier the same day, which sent the fields as zero.
+`nvidia-smi` read the temperature (31 C) and 8188 MiB. Its `ERR!` fields come from controls this change does not touch:
+name and MIG mode from `0x20800102`/`0x20800110` (status `0x1f`; the 620 translation is in PR #3, not in this branch)
+and the fan from `0x2080852e` (status `0x1f`, needs GSP-RM 620). This says nothing about how GSP-RM 620 treats the
+fields.
 
 Not modelled (documented in `chipset_ids.rs`): the setup functions' flag changes, the cross-GPU cache (stock
 searches once, for the first GPU), the GB20B/GB20C DFS scan, and a looping capability list (stopped after 48).
