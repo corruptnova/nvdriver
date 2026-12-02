@@ -23,8 +23,14 @@ spec.loader.exec_module(ext)
 
 
 def deflate(raw: bytes) -> bytes:
+    """NVIDIA's compressed bindata: raw deflate followed by the gzip trailer (CRC32, ISIZE)."""
     c = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
-    return c.compress(raw) + c.flush()
+    return c.compress(raw) + c.flush() + struct.pack("<II", zlib.crc32(raw), len(raw))
+
+
+def pad8(data: bytes) -> bytes:
+    """620.x declares each bindata array as NvU64[]: zero-filled up to a multiple of 8 bytes."""
+    return data + b"\0" * (-len(data) % 8)
 
 
 def blob(tag: str, n: int) -> bytes:
@@ -146,6 +152,32 @@ class ExtractGspBootUcodeTest(unittest.TestCase):
         self.assertIn("11 image/signature blobs found byte-identical", r.stdout)
         for name, data in self.expected().items():
             self.assertEqual((out_dir / "ad102/gsp" / name).read_bytes(), data)
+
+    def test_620_padded_arrays_give_the_same_files(self):
+        padded = self.root / "padded.o"
+        assemble(padded, {k: pad8(v) for k, v in self.syms.items()}, rename=False)
+        self.assertEqual(
+            ext.build_chip(ext.parse_elf64_rodata_and_syms(padded), "ad102", "580"), self.expected()
+        )
+
+    def test_bad_trailer_or_padding_is_rejected(self):
+        name = f"{ext.CHIPS['ad102']['bootloader']}_BINDATA_LABEL_UCODE_DESC_PROD_data"
+        good = self.syms[name]
+        for bad in (
+            good[:-8] + bytes([good[-8] ^ 1]) + good[-7:],  # CRC32 off by one bit
+            good[:-8],  # no trailer
+            good + b"\0" * 8,  # a whole extra word: not NvU64 padding
+            pad8(good) + b"\1",  # nonzero after the padding
+        ):
+            obj = self.root / "bad.o"
+            assemble(obj, {**self.syms, name: bad}, rename=False)
+            with self.assertRaises(ValueError):
+                ext.build_chip(ext.parse_elf64_rodata_and_syms(obj), "ad102", "580")
+        obj = self.root / "badpad.o"
+        num_sigs = f"{ext.CHIPS['ad102']['booter_load']}_BINDATA_LABEL_NUM_SIGS_data"
+        assemble(obj, {**self.syms, num_sigs: struct.pack("<II", 2, 7)}, rename=False)
+        with self.assertRaises(ValueError):
+            ext.build_chip(ext.parse_elf64_rodata_and_syms(obj), "ad102", "580")
 
     def test_corrupt_run_is_rejected(self):
         run = self.root / "bad.run"

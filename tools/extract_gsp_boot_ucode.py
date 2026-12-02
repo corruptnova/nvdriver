@@ -208,17 +208,36 @@ def read_bindata(
         raise KeyError(f"missing symbol {sym}")
     voff, size = syms[sym]
     raw = data[rodata_off + voff : rodata_off + voff + size]
-    if compressed is False and (expected_len is None or len(raw) == expected_len):
+    if compressed is False:
+        if expected_len is None or len(raw) == expected_len:
+            return raw
+        # 620.x declares every bindata array as NvU64[] (`NV_DECLARE_ALIGNED(NvU64, 8)`), so the
+        # symbol is the data rounded up to 8 bytes; the generator zero-fills the tail.
+        if len(raw) == align_up(expected_len, 8) and not any(raw[expected_len:]):
+            return raw[:expected_len]
+        raise ValueError(f"{sym}: {len(raw)} bytes, expected {expected_len} (or 8-byte padded)")
+    if compressed is None and expected_len is not None and len(raw) == expected_len:
         return raw
-    if compressed is True or (expected_len is not None and len(raw) != expected_len):
-        if len(raw) >= 2 and raw[0] == 0x1F and raw[1] == 0x8B:
-            out = zlib.decompress(raw, 16 + zlib.MAX_WBITS)
-        else:
-            out = zlib.decompress(raw, -zlib.MAX_WBITS)
-        if expected_len is not None and len(out) != expected_len:
-            raise ValueError(f"{sym}: decompressed len {len(out)} != expected {expected_len}")
-        return out
-    return raw
+    gzip = len(raw) >= 2 and raw[0] == 0x1F and raw[1] == 0x8B
+    d = zlib.decompressobj(16 + zlib.MAX_WBITS if gzip else -zlib.MAX_WBITS)
+    out = d.decompress(raw)
+    if not d.eof:
+        raise ValueError(f"{sym}: compressed stream is truncated")
+    tail = d.unused_data
+    if not gzip:
+        # NVIDIA's bindata: raw deflate + the gzip trailer (CRC32, ISIZE), which is checked here.
+        if len(tail) < 8 or struct.unpack_from("<II", tail, 0) != (
+            zlib.crc32(out) & 0xFFFFFFFF,
+            len(out) & 0xFFFFFFFF,
+        ):
+            raise ValueError(f"{sym}: missing or wrong CRC32/ISIZE trailer after the deflate stream")
+        tail = tail[8:]
+    # Only the 620.x NvU64 padding may follow (`NV_DECLARE_ALIGNED(NvU64, 8)` arrays, zero-filled).
+    if len(tail) >= 8 or any(tail):
+        raise ValueError(f"{sym}: {len(tail)} unexpected bytes after the compressed data")
+    if expected_len is not None and len(out) != expected_len:
+        raise ValueError(f"{sym}: decompressed len {len(out)} != expected {expected_len}")
+    return out
 
 
 def pack_riscv_bootloader(desc: bytes, image: bytes) -> bytes:
