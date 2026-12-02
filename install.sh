@@ -24,6 +24,10 @@ CONFIGURE_MODPROBE=${CONFIGURE_MODPROBE:-1}
 CONFIGURE_UDEV=${CONFIGURE_UDEV:-1}
 EXTRACT_FIRMWARE=${EXTRACT_FIRMWARE:-1}
 MODPROBE_ARGS=${MODPROBE_ARGS:-"runtime_engines=1 pci_target=*"}
+if [[ "$MODPROBE_ARGS" == *$'\n'* || "$MODPROBE_ARGS" == *$'\r'* ]]; then
+  printf 'MODPROBE_ARGS must be a single line; it is written to /etc/modprobe.d/nvdriver.conf.\n' >&2
+  exit 2
+fi
 INSTALL_VOLTA_FOREVER=${INSTALL_VOLTA_FOREVER:-auto}
 SKIP_VOLTA_FOREVER=${SKIP_VOLTA_FOREVER:-0}
 VOLTA_FOREVER_VERSION=${VOLTA_FOREVER_VERSION:-0.1.6}
@@ -246,8 +250,9 @@ install nvidia_drm /bin/false
 install nvidia_modeset /bin/false
 install nvidia_uvm /bin/false
 alias char-major-195-* nvidia_rs
-options nvidia_rs runtime_engines=1 pci_target=*
 EOF
+  # Persist the same parameters the reload below passes, so a reboot loads nvidia_rs with them too.
+  printf 'options nvidia_rs %s\n' "$MODPROBE_ARGS" | sudo tee -a /etc/modprobe.d/nvdriver.conf >/dev/null
   if [ "$BUILD_BRIDGES" = "1" ]; then
     sudo tee /etc/modules-load.d/nvdriver.conf >/dev/null <<'EOF'
 nvidia_rs
