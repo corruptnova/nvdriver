@@ -35,6 +35,7 @@ pub mod memory;
 pub mod node;
 pub mod nvml_ctrl;
 pub mod providers;
+pub mod r620_compat;
 pub mod server;
 pub mod slab;
 pub mod status;
@@ -51,6 +52,8 @@ mod gpu_tests;
 mod memory_tests;
 #[cfg(test)]
 mod oracle_tests;
+#[cfg(test)]
+mod r620_compat_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]

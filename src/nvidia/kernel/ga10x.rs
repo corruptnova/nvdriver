@@ -25,6 +25,8 @@ unsafe extern "C" {
     fn nv_rs_ga10x_gsp_enabled() -> bool;
     fn nv_rs_pci_gpu_id(pci: *mut c_void) -> u32;
     fn nv_rs_ga10x_pci_info(pci: *mut c_void, info: *mut PciInfo) -> i32;
+    fn nv_rs_ga10x_pci_is_cxl(pci: *mut c_void) -> bool;
+    fn nv_rs_os_cpu_clock(which: u32) -> u64;
     fn nv_rs_runtime_park(pci: *mut c_void);
     fn nv_rs_rm_api_lock();
     fn nv_rs_rm_api_unlock();
@@ -85,11 +87,25 @@ pub(crate) struct Ga10xGpu {
     /// Runlist of each RM engine type (`NV2080_ENGINE_TYPE`: GR0 1, COPY0.. 9..), from GSP-RM's device info.
     pub runlist: [u8; 0x40],
     pub runlist_valid: [bool; 0x40],
+    /// CLOCK_MONOTONIC_RAW (ns) at the start of this GPU's init, as 620.73.04's `gpuStatePreInit` records
+    /// `gpuInitUptimeValueUs` (GPU_GET_INFO_V2 GPU_UPTIME for 620 userspace).
+    pub init_ns: u64,
+    /// `nv_pcie_is_cxl()` at init (GPU_GET_INFO_V2 GPU_CXL_DEVICE for 620 userspace).
+    pub is_cxl: bool,
 }
 
 const SCRATCH_BYTES: usize = fw::MAX_ELEMENT_BYTES;
 
 impl Ga10xGpu {
+    /// What 620.73.04's kernel side answers GPU_GET_INFO_V2's 620-only indices from.
+    pub fn r620_local_info(&self) -> nv_rs_core::rmapi::r620_compat::LocalInfo {
+        let now = unsafe { nv_rs_os_cpu_clock(3) };
+        nv_rs_core::rmapi::r620_compat::LocalInfo {
+            uptime_s: (now.saturating_sub(self.init_ns) / 1_000_000_000) as u32,
+            cxl: self.is_cxl,
+        }
+    }
+
     pub fn boot_id(&self) -> nv_rs_core::gpu::chip_arch::BootId {
         if self.gsp.is_null() {
             return nv_rs_core::gpu::chip_arch::BootId::from_pmc_boot(0, 0);
@@ -531,6 +547,8 @@ fn boot(pci: *mut c_void, gpu_id: u32) -> Result<(), i32> {
         let g = h.get();
         g.gpu_id = gpu_id;
         g.pci = pci;
+        g.init_ns = unsafe { nv_rs_os_cpu_clock(3) };
+        g.is_cxl = unsafe { nv_rs_ga10x_pci_is_cxl(pci) };
         g.scratch = ga10x_gsp::alloc_zeroed(SCRATCH_BYTES);
         if g.scratch.is_null() {
             return Err(ENOMEM);
