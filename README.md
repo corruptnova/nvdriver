@@ -179,11 +179,13 @@ Key module parameters:
    ```sh
    sudo python3 tools/extract_gv100_firmware.py --out /lib/firmware/nvidia-rs/580.178.04/gv100.fw
    ```
-2. **Keep `nvidia-modprobe` from loading stock `nvidia.ko` over `nvidia_rs`** (plain `blacklist` is bypassed by explicit `modprobe nvidia`; boot clean so stock `nvidia.ko` does not touch the GPU first):
+2. **Keep `nvidia-modprobe` from loading stock `nvidia.ko` over `nvidia_rs`** (`./install.sh` writes this to `/etc/modprobe.d/nvdriver.conf`; boot clean so stock `nvidia.ko` does not touch the GPU first). `blacklist` stops only loads by alias, such as udev's PCI match, not an explicit `modprobe nvidia`. `install nvidia /bin/false` does not stop it either, because kmod ignores install commands for a module with softdeps and stock `nvidia.ko` has them. Aliases in a config file are resolved before module names, so they do:
    ```text
    # /etc/modprobe.d/nvidia-blacklist.conf
-   install nvidia /bin/false
-   install nvidia_uvm /bin/false
+   blacklist nvidia
+   blacklist nvidia_uvm
+   alias nvidia nvdriver_blocked_nvidia
+   alias nvidia_uvm nvdriver_blocked_nvidia_uvm
    ```
 3. **Load `nvidia_rs` with live runtime engines** (for example via `./install.sh` with `MODPROBE_ARGS="pci_target=* runtime_engines=1"`), and run unmodified `nvidia-smi` / CUDA workloads through `tools/rmapi_namespace_launcher.py` (which bind-mounts `/sys/module/nvidia_rs` -> `/sys/module/nvidia` so NVML sees `/sys/module/nvidia/initstate` == `live`).
 
