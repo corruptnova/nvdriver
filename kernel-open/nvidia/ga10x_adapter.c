@@ -301,6 +301,101 @@ void nv_rs_ga10x_fill_acpi_sysinfo(struct nv_rs_pci *pci, u8 *sysinfo, u32 len)
 #endif
 }
 
+/* Any PCI function's config space, for the chipset search in nv_rs_core::gpu::chipset_ids:
+ * os_pci_init_handle and os_pci_read_{byte,word,dword} of stock kernel-open/nvidia/os-pci.c. */
+int nv_rs_ga10x_pci_cfg_probe(u32 domain, u8 bus, u8 devfn, u16 *vendor, u16 *device);
+int nv_rs_ga10x_pci_cfg_probe(u32 domain, u8 bus, u8 devfn, u16 *vendor, u16 *device)
+{
+    struct pci_dev *dev = pci_get_domain_bus_and_slot((int)domain, bus, devfn);
+
+    if (!dev)
+        return -ENODEV;
+    *vendor = dev->vendor;
+    *device = dev->device;
+    pci_dev_put(dev);
+    return 0;
+}
+
+u32 nv_rs_ga10x_pci_cfg_read(u32 domain, u8 bus, u8 devfn, u32 offset, u32 size);
+u32 nv_rs_ga10x_pci_cfg_read(u32 domain, u8 bus, u8 devfn, u32 offset, u32 size)
+{
+    struct pci_dev *dev;
+    u8 b = 0xff;
+    u16 w = 0xffff;
+    u32 d = 0xffffffffu;
+
+    /* os_pci_read_*: past the config space the value is all ones */
+    if (offset >= 0x1000u)
+        return size == 1 ? b : size == 2 ? w : d;
+    dev = pci_get_domain_bus_and_slot((int)domain, bus, devfn);
+    if (!dev)
+        return size == 1 ? b : size == 2 ? w : d;
+    if (size == 1)
+        pci_read_config_byte(dev, offset, &b);
+    else if (size == 2)
+        pci_read_config_word(dev, offset, &w);
+    else
+        pci_read_config_dword(dev, offset, &d);
+    pci_dev_put(dev);
+    return size == 1 ? b : size == 2 ? w : d;
+}
+
+/* MXDM (which 0) or MXDS (which 1) for one _DOD ID, as stock nv_acpi_mux_method (kernel-open/nvidia/nv-acpi.c)
+ * evaluates it: on the first direct child Device of the GPU's ACPI node whose _ADR is the ID, with *inout as
+ * the argument; the integer result goes back in *inout. Returns an NV status: NV_ERR_INVALID_ARGUMENT (0x1f)
+ * with no ACPI node, NV_ERR_GENERIC (0xffff) when no child matches, the method fails or its result is not an
+ * integer, NV_ERR_NOT_SUPPORTED (0x56) without ACPI. */
+u32 nv_rs_ga10x_acpi_mux_method(struct nv_rs_pci *pci, u32 acpi_id, u32 which, u32 *inout);
+u32 nv_rs_ga10x_acpi_mux_method(struct nv_rs_pci *pci, u32 acpi_id, u32 which, u32 *inout)
+{
+#if defined(CONFIG_ACPI)
+    struct pci_dev *pdev = pci ? nv_rs_pci_pdev(pci) : NULL;
+    acpi_handle dev_handle = pdev ? ACPI_HANDLE(&pdev->dev) : NULL;
+    acpi_handle mux_dev_handle = NULL;
+    acpi_handle handle = NULL;
+    unsigned long long device_id = 0;
+    struct acpi_buffer output = { ACPI_ALLOCATE_BUFFER, NULL };
+    union acpi_object mux_arg = { .type = ACPI_TYPE_INTEGER };
+    struct acpi_object_list input = { 1, &mux_arg };
+    union acpi_object *mux;
+    acpi_status status;
+
+    if (!inout)
+        return 0x3du; /* NV_ERR_INVALID_POINTER, osCallACPI_MXDM/MXDS */
+    if (!dev_handle)
+        return 0x1fu;
+    while (mux_dev_handle == NULL) {
+        status = acpi_get_next_object(ACPI_TYPE_DEVICE, dev_handle, handle, &handle);
+        if (ACPI_FAILURE(status) || handle == NULL)
+            break;
+        status = acpi_evaluate_integer(handle, "_ADR", NULL, &device_id);
+        if (ACPI_SUCCESS(status) && device_id == acpi_id)
+            mux_dev_handle = handle;
+    }
+    if (mux_dev_handle == NULL)
+        return 0xffffu;
+    mux_arg.integer.type = ACPI_TYPE_INTEGER;
+    mux_arg.integer.value = (u64)*inout;
+    status = acpi_evaluate_object(mux_dev_handle, which ? "MXDS" : "MXDM", &input, &output);
+    if (ACPI_FAILURE(status))
+        return 0xffffu;
+    mux = output.pointer;
+    if (!mux || mux->type != ACPI_TYPE_INTEGER) {
+        kfree(output.pointer);
+        return 0xffffu;
+    }
+    *inout = (u32)mux->integer.value;
+    kfree(output.pointer);
+    return 0;
+#else
+    (void)pci;
+    (void)acpi_id;
+    (void)which;
+    (void)inout;
+    return 0x56u;
+#endif
+}
+
 int nv_rs_ga10x_cfg_read32(struct nv_rs_pci *pci, u32 offset, u32 *value);
 int nv_rs_ga10x_cfg_read32(struct nv_rs_pci *pci, u32 offset, u32 *value)
 {

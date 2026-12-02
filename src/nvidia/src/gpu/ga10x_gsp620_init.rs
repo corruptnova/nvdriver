@@ -687,7 +687,7 @@ impl HsBinaryParams {
 // ---- From the 580 path's inputs ----
 
 /// Where `nv_rs_ga10x_fill_acpi_sysinfo` (kernel-open/nvidia/ga10x_adapter.c) writes `acpiMethodData` and
-/// `bIsPrimary` in the 580 `GspSystemInfo` bytes. It never fills the MUX tables.
+/// `bIsPrimary` in the 580 `GspSystemInfo` bytes. The MUX tables are `chipset_ids::sysinfo_580`.
 pub mod acpi_580 {
     pub const VALID: usize = 0x0a0;
     pub const DOD_STATUS: usize = 0x0a4;
@@ -716,16 +716,20 @@ pub const fn host_oor_arch() -> u8 {
 }
 
 /// The 620 system info from what the 580 path sends: `s` (`ga10x_gsp::write_system_info`'s input), `sysinfo`
-/// (the 580 `GspSystemInfo` bytes after `nv_rs_ga10x_fill_acpi_sysinfo`; only its ACPI and `bIsPrimary` bytes
-/// are read) and `registry` (a `PACKED_REGISTRY_TABLE`). The DOD IDs are copied into `dod`.
+/// (the 580 `GspSystemInfo` bytes after `nv_rs_ga10x_fill_acpi_sysinfo` and `chipset_ids::write_mux_580`; its
+/// ACPI, MUX and `bIsPrimary` bytes are read), `chipset` (the chipset search run the 620 way,
+/// `chipset_ids::find_chipset(.., Rm::R620)`: it differs from 580's) and `registry` (a `PACKED_REGISTRY_TABLE`).
+/// The DOD IDs and MUX rows are copied into `dod` and `mux`.
 ///
 /// Both versions take the DBDF from `busInfo.nvDomainBusDeviceFunc`, and bit 0 of the core-logic flags is
-/// `PCIE_CONFIG_ACCESSIBLE` in both (`clSyncWithGsp`), so those carry over. Everything the 580 path leaves zero
-/// stays zero or absent here, so GSP-RM 620 gets the same information GSP-RM 580 gets today.
+/// `PCIE_CONFIG_ACCESSIBLE` in both (`clSyncWithGsp`), so those carry over. `_acpiCacheMethodData` builds the MUX
+/// rows the same way in both. Everything else the 580 path leaves zero stays zero or absent here.
 pub fn system_info_from_580<'a>(
     s: &crate::gpu::ga10x_gsp::SystemInfo,
     sysinfo: &[u8],
+    chipset: &crate::gpu::chipset_ids::ChipsetIds,
     dod: &'a mut [u32; acpi_580::DOD_MAX],
+    mux: &'a mut [MuxRow; crate::gpu::chipset_ids::MUX_MAX],
     registry: &'a [u8],
 ) -> SystemInfo<'a> {
     use acpi_580 as a;
@@ -741,6 +745,8 @@ pub fn system_info_from_580<'a>(
         };
     }
     let dod: &'a [u32; acpi_580::DOD_MAX] = dod;
+    let mux_n = crate::gpu::chipset_ids::read_mux_580(sysinfo, mux);
+    let mux: &'a [MuxRow; crate::gpu::chipset_ids::MUX_MAX] = mux;
     SystemInfo {
         pci_device_id: u32::from(s.device) << 16 | u32::from(s.vendor),
         pci_sub_device_id: u32::from(s.subsystem_device) << 16 | u32::from(s.subsystem_vendor),
@@ -759,7 +765,9 @@ pub fn system_info_from_580<'a>(
         max_user_va: s.max_user_va,
         core_logic: Some(CoreLogic {
             pdb_properties: 1,
-            ..CoreLogic::default()
+            chipset_id: chipset.chipset,
+            fhb: chipset.fhb,
+            chipset: chipset.chipset_id,
         }),
         host_page_size: s.host_page_size,
         acpi: valid.then(|| Acpi {
@@ -769,7 +777,7 @@ pub fn system_info_from_580<'a>(
             jt_caps: r32(a::JT_CAPS),
             jt_rev_id: r32(a::JT_REV_ID) as u16,
             jt_sbios_caps: r8(a::JT_SBIOS_CAPS) != 0,
-            mux: &[],
+            mux: &mux[..mux_n],
             caps_status: r32(a::CAPS_STATUS),
             optimus_caps: r32(a::OPTIMUS_CAPS),
         }),

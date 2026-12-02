@@ -58,6 +58,9 @@ unsafe extern "C" {
     fn nv_rs_ga10x_cfg_write32(pci: *mut c_void, offset: u32, value: u32) -> i32;
     fn nv_rs_ga10x_pci_info(pci: *mut c_void, info: *mut PciInfo) -> i32;
     fn nv_rs_ga10x_fill_acpi_sysinfo(pci: *mut c_void, sysinfo: *mut u8, len: u32);
+    fn nv_rs_ga10x_pci_cfg_probe(domain: u32, bus: u8, devfn: u8, vendor: *mut u16, device: *mut u16) -> i32;
+    fn nv_rs_ga10x_pci_cfg_read(domain: u32, bus: u8, devfn: u8, offset: u32, size: u32) -> u32;
+    fn nv_rs_ga10x_acpi_mux_method(pci: *mut c_void, acpi_id: u32, which: u32, inout: *mut u32) -> u32;
     fn nv_rs_unlock_ada_tensor() -> bool;
     fn nv_rs_ada_tensor_unlock_log(gpu_id: u32, status: u8, plm: u32, ss0: u32, ss1: u32);
     fn nv_rs_pci_gpu_id(pci: *mut c_void) -> u32;
@@ -83,6 +86,35 @@ unsafe extern "C" {
         dev: *mut u8,
         func: *mut u8,
     ) -> bool;
+}
+
+/// Every PCI function the kernel knows, for `chipset_ids::find_chipset` (`osPciInitHandle`, `osPciRead*`).
+struct HostPci;
+
+impl HostPci {
+    fn devfn(device: u8, func: u8) -> u8 {
+        (device & 0x1f) << 3 | (func & 7)
+    }
+    fn read(domain: u32, bus: u8, device: u8, func: u8, offset: u32, size: u32) -> u32 {
+        unsafe { nv_rs_ga10x_pci_cfg_read(domain, bus, Self::devfn(device, func), offset, size) }
+    }
+}
+
+impl nv_rs_core::gpu::chipset_ids::PciConfig for HostPci {
+    fn probe(&mut self, domain: u32, bus: u8, device: u8, func: u8) -> Option<(u16, u16)> {
+        let (mut vendor, mut dev) = (0u16, 0u16);
+        let rc = unsafe { nv_rs_ga10x_pci_cfg_probe(domain, bus, Self::devfn(device, func), &mut vendor, &mut dev) };
+        (rc == 0).then_some((vendor, dev))
+    }
+    fn read8(&mut self, domain: u32, bus: u8, device: u8, func: u8, offset: u32) -> u8 {
+        Self::read(domain, bus, device, func, offset, 1) as u8
+    }
+    fn read16(&mut self, domain: u32, bus: u8, device: u8, func: u8, offset: u32) -> u16 {
+        Self::read(domain, bus, device, func, offset, 2) as u16
+    }
+    fn read32(&mut self, domain: u32, bus: u8, device: u8, func: u8, offset: u32) -> u32 {
+        Self::read(domain, bus, device, func, offset, 4)
+    }
 }
 
 /// Thin `RegisterIo` adapter over the PCI IRQ-safe MMIO helpers for core `gsp_boot` routines.
@@ -2114,6 +2146,32 @@ impl Ga10xGsp {
                 b.get().as_mut_ptr(),
                 fw::SYSTEM_INFO_BYTES as u32,
             );
+        }
+        // Chipset, FHBBusInfo, chipsetIDInfo (clInitPcie) and the MUX rows (_acpiCacheMethodData), as stock 580
+        // CPU-RM computes them before it boots GSP-RM
+        {
+            use nv_rs_core::gpu::chipset_ids as cs;
+            let pci = self.pci;
+            let ids = cs::find_chipset(&mut HostPci, info.domain, cs::Rm::R580);
+            cs::write_chipset_580(b.get(), &ids).map_err(fw_errno)?;
+            let mux = cs::write_mux_580(b.get(), |id, m, v| {
+                let which = match m {
+                    cs::MuxMethod::Mxdm => 0,
+                    cs::MuxMethod::Mxds => 1,
+                };
+                unsafe { nv_rs_ga10x_acpi_mux_method(pci, id, which, v) }
+            })
+            .map_err(fw_errno)?;
+            unsafe {
+                nv_rs_ga10x_note(
+                    pci,
+                    b"chipset ids (status, chipset, FHB, chipset; MUX rows)\0".as_ptr(),
+                    u64::from(ids.status) << 32 | u64::from(ids.chipset),
+                    ids.fhb.packed(),
+                    ids.chipset_id.packed(),
+                    u64::from(mux),
+                );
+            }
         }
         self.send(function::GSP_SET_SYSTEM_INFO, b.get())?;
         let reg_opts = fw::BootRegistryOptions {

@@ -22,6 +22,7 @@ pub mod base_pre_init;
 pub mod bus_stage;
 pub mod cbc_compbit;
 pub mod chip_arch;
+pub mod chipset_ids;
 pub mod cilp_preempt;
 pub mod clock_assemble;
 pub mod clock_cache;
