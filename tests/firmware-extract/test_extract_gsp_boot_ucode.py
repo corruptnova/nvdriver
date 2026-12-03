@@ -107,8 +107,8 @@ class ExtractGspBootUcodeTest(unittest.TestCase):
         return ext.build_chip(ext.parse_elf64_rodata_and_syms(self.open), "ad102", "580")
 
     def test_obfuscation_detection(self):
-        self.assertTrue(ext.is_obfuscated(ext.parse_elf64_rodata_and_syms(self.closed)[2]))
-        self.assertFalse(ext.is_obfuscated(ext.parse_elf64_rodata_and_syms(self.open)[2]))
+        self.assertTrue(ext.is_obfuscated(ext.parse_elf64_rodata_and_syms(self.closed)[3]))
+        self.assertFalse(ext.is_obfuscated(ext.parse_elf64_rodata_and_syms(self.open)[3]))
 
     def test_open_object_layout(self):
         out = self.expected()

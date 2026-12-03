@@ -597,7 +597,7 @@ pub fn ucodes_header(bin: &[u8]) -> Option<(u32, u32, u64)> {
 /// `kgspPopulateWprMeta_TU102` in 620 adds one store to the 580 sequence: `pagingConfig`, at +0xf2, the bytes
 /// 580's `GspFwWprMeta` calls `padding`.
 pub fn set_paging_config(m: &mut GspFwWprMeta, paging_config: u16) {
-    m.padding = paging_config.to_le_bytes();
+    m.paging_config = paging_config;
 }
 
 #[cfg(test)]

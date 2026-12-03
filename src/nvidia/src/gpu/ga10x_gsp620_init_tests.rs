@@ -782,8 +782,30 @@ mod from_580 {
         with_acpi(&mut b);
         let mut reg = vec![0u8; 256];
         let n = fw::write_registry(&mut reg).unwrap();
+        // stock's MUX rows for these IDs on a node with no matching child (NV_ERR_GENERIC), and the chipset
+        // search's result for the laptop (chipset_ids_vectors.rs, "laptop")
+        let n_mux = crate::gpu::chipset_ids::write_mux_580(&mut b, |_, _, _| 0xffff).unwrap();
+        assert_eq!(n_mux, 3);
+        let cl = crate::gpu::chipset_ids::ChipsetIds {
+            fhb: BusInfo {
+                device_id: 0x4637,
+                vendor_id: 0x8086,
+                subdevice_id: 0x8bc2,
+                subvendor_id: 0x103c,
+                revision_id: 2,
+            },
+            chipset_id: BusInfo {
+                device_id: 0x4637,
+                vendor_id: 0x8086,
+                subdevice_id: 0x8bc2,
+                subvendor_id: 0x103c,
+                revision_id: 0,
+            },
+            ..crate::gpu::chipset_ids::ChipsetIds::zeroed()
+        };
         let mut dod = [0u32; acpi_580::DOD_MAX];
-        let si = system_info_from_580(&s, &b, &mut dod, &reg[..n]);
+        let mut mux = [MuxRow::default(); crate::gpu::chipset_ids::MUX_MAX];
+        let si = system_info_from_580(&s, &b, &cl, &mut dod, &mut mux, &reg[..n]);
 
         assert_eq!(si.pci_device_id, 0x28a0_10de);
         assert_eq!(si.pci_sub_device_id, 0x0b2a_1028);
@@ -797,14 +819,39 @@ mod from_580 {
             (0x88000, 0x1000)
         );
         assert!(bif.flr_supported && bif.bar0_64b_supported && bif.link_cap == s.link_cap);
-        assert_eq!(si.core_logic.unwrap().pdb_properties, 1);
+        let core = si.core_logic.unwrap();
+        assert_eq!(core.pdb_properties, 1);
+        assert_eq!(
+            (core.chipset_id, core.fhb, core.chipset),
+            (0, cl.fhb, cl.chipset_id)
+        );
         let acpi = si.acpi.unwrap();
         assert_eq!(acpi.dod_ids, &[0x8001_0100, 0x8001_0400, 0x8001_0110]);
         assert_eq!(
             (acpi.jt_caps, acpi.jt_rev_id, acpi.optimus_caps),
             (0x2000_1a1f, 0x200, 0x1f001)
         );
-        assert!(acpi.mux.is_empty());
+        assert_eq!(acpi.mux.len(), 3);
+        assert_eq!(
+            (acpi.mux[1].mode, acpi.mux[1].part, acpi.mux[1].state),
+            (
+                MuxElement {
+                    acpi_id: 0x8001_0400,
+                    mode: 0,
+                    status: 0xffff
+                },
+                MuxElement {
+                    acpi_id: 0x8001_0400,
+                    mode: 0,
+                    status: 0x56
+                },
+                MuxElement {
+                    acpi_id: 0x8001_0400,
+                    mode: 0,
+                    status: 0xffff
+                },
+            )
+        );
         assert!(si.pcie.gpu_behind_bridge && !si.platform.is_primary && !si.platform.is_passthru);
 
         // It encodes, and the stream ends with the three registry DWORDs.
@@ -826,6 +873,10 @@ mod from_580 {
         assert!(keys.contains(&(SI_PCI_DEVICE_ID, 0x28a0_10de)));
         assert!(keys.contains(&(SI_NV_DOMAIN_BUS_DEVICE_FUNC, 0x0100)));
         assert!(keys.contains(&(SI_ACPI_DOD_ACPI_IDS, 0x8001_0100)));
+        assert!(keys.contains(&(SI_FHB_BUSINFO, 0x103c_8bc2_8086_4637)));
+        assert!(keys.contains(&(SI_FHB_BUSINFO_REVISION_ID, 2)));
+        assert!(keys.contains(&(SI_ACPI_MUX_TABLE_LEN, 3)));
+        assert!(keys.contains(&(SI_ACPI_MUX_PART_ACPI_ID, 0x8001_0110)));
     }
 
     #[test]
@@ -835,8 +886,18 @@ mod from_580 {
         fw::write_system_info(&mut b, &s).unwrap();
         b[acpi_580::IS_PRIMARY] = 1;
         let mut dod = [7u32; acpi_580::DOD_MAX];
-        let si = system_info_from_580(&s, &b, &mut dod, &[]);
+        let mut mux = [MuxRow {
+            mode: MuxElement {
+                acpi_id: 7,
+                mode: 7,
+                status: 7,
+            },
+            ..MuxRow::default()
+        }; crate::gpu::chipset_ids::MUX_MAX];
+        let cl = crate::gpu::chipset_ids::ChipsetIds::zeroed();
+        let si = system_info_from_580(&s, &b, &cl, &mut dod, &mut mux, &[]);
         assert!(si.acpi.is_none() && si.platform.is_primary);
         assert_eq!(dod, [0; acpi_580::DOD_MAX]);
+        assert_eq!(mux, [MuxRow::default(); crate::gpu::chipset_ids::MUX_MAX]);
     }
 }
