@@ -26,10 +26,28 @@ def expect_errno(name,fn,value):
  except OSError as e:check(name,e.errno==value)
  else:check(name,False)
 
+def expected_default_version():
+ p=pathlib.Path('/sys/module/nvidia_rs/parameters')
+ dv=(p/'driver_version').read_text().strip() if (p/'driver_version').exists() else '580.178.04'
+ if not dv or dv=='auto':
+  abi=(p/'gsp_abi').read_text().strip() if (p/'gsp_abi').exists() else '620'
+  return b'580.178.04' if abi=='580' else b'620.73.04'
+ return dv.encode()
+
+def is_strict_mode():
+ p=pathlib.Path('/sys/module/nvidia_rs/parameters/strict_version_check')
+ return p.exists() and p.read_text().strip().lower() in ('y','1','true')
+
+exp_ver=expected_default_version()
 fd=os.open('/dev/nvidia-rsctl',os.O_RDWR);other=os.open('/dev/nvidia-rsctl',os.O_RDWR)
 try:
- b=bytearray(72);struct.pack_into('<I',b,0,ord('2'));call(fd,210,b);check('version query',bytes(b[8:]).split(b'\0')[0]==b'580.178.04')
- bad=bytearray(72);bad[8:12]=b'bad\0';expect_errno('mismatched version EINVAL',lambda:call(fd,210,bad),errno.EINVAL);check('mismatch still copies correct version',bytes(bad[8:]).split(b'\0')[0]==b'580.178.04')
+ b=bytearray(72);struct.pack_into('<I',b,0,ord('2'));call(fd,210,b);check('version query',bytes(b[8:]).split(b'\0')[0]==exp_ver)
+ bad=bytearray(72);bad[8:12]=b'bad\0';expect_errno('mismatched version EINVAL',lambda:call(fd,210,bad),errno.EINVAL);check('mismatch still copies correct version',bytes(bad[8:]).split(b'\0')[0]==exp_ver)
+ if not is_strict_mode():
+  n1=bytearray(72);n1[8:19]=b'580.178.04\0';call(fd,210,n1);check('permissive negotiate fd',bytes(n1[8:]).split(b'\0')[0]==b'580.178.04')
+  n2=bytearray(72);n2[8:19]=b'570.124.06\0';call(other,210,n2);check('permissive negotiate other',bytes(n2[8:]).split(b'\0')[0]==b'570.124.06')
+  q1=bytearray(72);struct.pack_into('<I',q1,0,ord('2'));call(fd,210,q1);check('per-file version query fd',bytes(q1[8:]).split(b'\0')[0]==b'580.178.04')
+  q2=bytearray(72);struct.pack_into('<I',q2,0,ord('2'));call(other,210,q2);check('per-file version query other',bytes(q2[8:]).split(b'\0')[0]==b'570.124.06')
  h=root(fd);g=root(other);check('per-file roots distinct',h!=g)
  c=bytearray(struct.pack('<IIIIQII',h,h,0xd02,0,0,0,0));call(other,0x2a,c);check('foreign client rejected',struct.unpack_from('<I',c,28)[0]==0x23)
  e=bytearray(struct.pack('<IIII',h,0,1234,0));call(fd,206,e);check('event allocation',struct.unpack_from('<I',e,12)[0]==0)

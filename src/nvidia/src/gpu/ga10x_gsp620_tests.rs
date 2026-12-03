@@ -464,7 +464,7 @@ fn wpr2_layout_with_620_heap() {
     // 8 GiB AD107; boot and ELF sizes of the 620 bootloader / gsp_ga10x.bin order of magnitude.
     let mut a = fb_layout(8188, 0).unwrap();
     let mut b = a;
-    a.place_wpr2(0x1_0000, 0x400_0000).unwrap();
+    a.place_wpr2(0x1_0000, 0x400_0000, false).unwrap();
     b.place_wpr2_with_heap(0x1_0000, 0x400_0000, fw_heap_size(8188 << 20))
         .unwrap();
     // Same placement above the heap; the 620 heap is 7 + 8 + 1 + 96 + 55 = 167 MiB,
