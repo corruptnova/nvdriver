@@ -270,6 +270,14 @@ install nvidia /bin/false
 install nvidia_drm /bin/false
 install nvidia_modeset /bin/false
 install nvidia_uvm /bin/false
+# kmod ignores an install command for a module that has softdeps, and stock nvidia.ko has them, so
+# `modprobe nvidia` (run by setuid nvidia-modprobe) still loaded it. Aliases from config files are
+# resolved before module names, so these send each by-name load to a module that does not exist.
+# Loads by PCI modalias do not go through them; the blacklist lines above cover those.
+alias nvidia nvdriver_blocked_nvidia
+alias nvidia_drm nvdriver_blocked_nvidia_drm
+alias nvidia_modeset nvdriver_blocked_nvidia_modeset
+alias nvidia_uvm nvdriver_blocked_nvidia_uvm
 alias char-major-195-* nvidia_rs
 EOF
   # The same options as the reload below, so the module comes up the same way after a reboot.
