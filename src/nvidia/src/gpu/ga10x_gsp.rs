@@ -623,6 +623,12 @@ impl FbLayout {
             + align_up((96u64 << 10) * gb, 1 << 20)
             + align_up((48u64 << 10) * 2048, 1 << 20))
         .max(88 << 20);
+        self.place_wpr2_with_heap(boot_size, elf_size, heap)
+    }
+
+    /// [`Self::place_wpr2`] with the GSP-RM heap size given by the caller (GSP-RM 620:
+    /// `ga10x_gsp620::fw_heap_size`).
+    pub fn place_wpr2_with_heap(&mut self, boot_size: u64, elf_size: u64, heap: u64) -> Result<()> {
         self.boot_size = boot_size;
         self.boot_addr = align_down(
             self.frts_addr

@@ -63,6 +63,9 @@ check:
 	cd $(ROOT) && $(CARGO) test --workspace --lib
 	cd $(ROOT) && python3 tools/generate_hardware.py --check
 	cd $(ROOT) && python3 tests/kernel-module-gate/test_gate_cases.py
+	cd $(ROOT) && { python3 tools/oracle_ga10x_gsp620.py --check; rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 2 ]; }
+	cd $(ROOT) && { python3 tools/oracle_nvkv620.py --check; rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 2 ]; }
+	cd $(ROOT) && { python3 tools/oracle_ga10x_gsp620_init.py --check; rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 2 ]; }
 	@if [ -d "$(NV_RS_ANALYSIS_ROOT)/extracted/kernel" ]; then \
 		$(MAKE) check-maintainer; \
 	else \
