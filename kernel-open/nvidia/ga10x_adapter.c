@@ -111,6 +111,30 @@ struct nv_rs_ga10x_pci_info {
     u8 pad2[7];
 };
 
+/* 620.73.04's nv_pcie_is_cxl() (kernel-open/nvidia/nv-pci.c), its pci_find_dvsec_capability branch: a CXL
+ * Flex Bus port DVSEC whose status has CXL.cache or CXL.mem enabled. Kernels without those definitions take
+ * stock's last branch (false). Feeds NV2080_CTRL_GPU_INFO_INDEX_GPU_CXL_DEVICE for 620 userspace. */
+bool nv_rs_ga10x_pci_is_cxl(struct nv_rs_pci *pci);
+bool nv_rs_ga10x_pci_is_cxl(struct nv_rs_pci *pci)
+{
+#if defined(PCI_VENDOR_ID_CXL) && defined(PCI_DVSEC_CXL_FLEXBUS_PORT) && \
+    defined(PCI_DVSEC_CXL_FLEXBUS_PORT_STATUS)
+    struct pci_dev *pdev = pci ? nv_rs_pci_pdev(pci) : NULL;
+    u16 dvsec, cap = 0;
+
+    if (!pdev)
+        return false;
+    dvsec = pci_find_dvsec_capability(pdev, PCI_VENDOR_ID_CXL, PCI_DVSEC_CXL_FLEXBUS_PORT);
+    if (!dvsec)
+        return false;
+    pci_read_config_word(pdev, dvsec + PCI_DVSEC_CXL_FLEXBUS_PORT_STATUS, &cap);
+    return (cap & PCI_DVSEC_CXL_FLEXBUS_PORT_STATUS_CACHE) || (cap & PCI_DVSEC_CXL_FLEXBUS_PORT_STATUS_MEM);
+#else
+    (void)pci;
+    return false;
+#endif
+}
+
 int nv_rs_ga10x_pci_info(struct nv_rs_pci *pci, struct nv_rs_ga10x_pci_info *out);
 int nv_rs_ga10x_pci_info(struct nv_rs_pci *pci, struct nv_rs_ga10x_pci_info *out)
 {

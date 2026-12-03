@@ -14,6 +14,7 @@ use crate::ga10x::{self, Ga10xGpu};
 use crate::ga10x_objects as objs;
 use crate::rmapi_node::Node;
 use nv_rs_core::gpu::ga10x_gsp as fw;
+use nv_rs_core::rmapi::r620_compat as r620;
 
 unsafe extern "C" {
     fn nv_rs_ga10x_note(
@@ -483,6 +484,70 @@ pub(crate) fn pre(
                 n as u32,
                 status(r),
                 0,
+            );
+            return Some(0);
+        }
+        // 620.73.04 userspace on GSP-RM 580.178.04 (`r620_compat`): GPU_GET_NAME_STRING's 68-byte 620 layout
+        r620::CMD_GPU_GET_NAME_STRING if params.len() == r620::NAME_STRING_620_BYTES => {
+            let q = scratch(r620::NAME_STRING_580_BYTES);
+            if !r620::name_string_to_580(params, q) {
+                return None;
+            }
+            let r = g.rm_control(client, object, cmd, q);
+            trace(
+                b"control 620 GPU_GET_NAME_STRING -> 580 (object, status)\0",
+                object,
+                err(r),
+                0,
+                0,
+            );
+            match r {
+                Ok(0) => {
+                    r620::name_string_from_580(q, params);
+                }
+                Ok(ST_NOT_SUPPORTED) | Err(_) => return None,
+                Ok(_) => {}
+            }
+            wr(top, 28, status(r));
+            return Some(0);
+        }
+        // 620.73.04 userspace on GSP-RM 580.178.04: GPU_GET_INFO_V2's 588-byte 620 layout; 620-only indices
+        // answered here, the rest in 580 requests of at most 70 entries
+        r620::CMD_GPU_GET_INFO_V2 if params.len() == r620::INFO_V2_620_BYTES => {
+            let n = match r620::info_v2_check_620(params) {
+                Ok(n) => n,
+                Err(st) => {
+                    wr(top, 28, st);
+                    return Some(0);
+                }
+            };
+            let li = g.r620_local_info();
+            let remote = r620::info_v2_answer_local(params, n, &li);
+            let (mut done, mut st) = (0usize, 0u32);
+            while done < remote {
+                let q = scratch(r620::INFO_V2_580_BYTES);
+                let k = r620::info_v2_to_580(params, n, &li, done, q);
+                if k == 0 {
+                    break;
+                }
+                let r = g.rm_control(client, object, cmd, q);
+                match r {
+                    Ok(0) => r620::info_v2_from_580(q, params, n, &li, done),
+                    Ok(ST_NOT_SUPPORTED) | Err(_) if done == 0 => return None,
+                    _ => {
+                        st = status(r);
+                        break;
+                    }
+                }
+                done += k;
+            }
+            wr(top, 28, st);
+            trace(
+                b"control 620 GPU_GET_INFO_V2 -> 580 (object, entries, to GSP-RM, status)\0",
+                object,
+                n as u32,
+                remote as u32,
+                st,
             );
             return Some(0);
         }
